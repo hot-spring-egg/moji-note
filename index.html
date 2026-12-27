@@ -152,16 +152,16 @@
     const DIFFICULTY_LEVELS = {
       easy: {
         label: 'かんたん',
-        desc: 'かたち と\nむき を みるよ',
-        hint: 'かきじゅん は みません。かたち・ばしょ・かく むき は すこし やさしく みます。はじめて の ひと むけ。',
-        cover: 0.50, inside: 0.40, cheat: 4.0, orderTolerance: null,
+        desc: 'かたち は\nやさしく みるよ',
+        hint: 'かきじゅん は みます。かたち・ばしょ・ながさ は すこし やさしく みます。はじめて の ひと むけ。',
+        cover: 0.50, inside: 0.40, cheat: 4.0, orderTolerance: 0.30,
         pos: 0.28, direction: 'axis',
         penetrate: { depth: 0.035, tail: 0.20 },
         stroke: { shape: 0.070, place: 0.135, short: 0.55, long: 1.60, rough: 0.017 }, balance: 1.65,
       },
       normal: {
         label: 'ふつう',
-        desc: 'かきじゅん も\nみるよ',
+        desc: 'ていねい に\nかけたら ◯',
         hint: '1かく ずつ の かたち・ばしょ・ながさ と、かきじゅん を みます。ていねい に かけたら ◯ です。',
         cover: 0.62, inside: 0.52, cheat: 3.5, orderTolerance: 0.30,
         pos: 0.23, direction: 'all',
@@ -170,7 +170,7 @@
       },
       hard: {
         label: 'むずかしい',
-        desc: 'かきじゅん を\nしっかり みるよ',
+        desc: 'おてほん と\nそっくり に',
         hint: 'かたち も かく ばしょ も つきぬけ も かきじゅん も しっかり みます。じしん が ついたら ちょうせん！',
         cover: 0.70, inside: 0.62, cheat: 3.0, orderTolerance: 0.16,
         pos: 0.19, direction: 'all',
@@ -1077,10 +1077,6 @@
       }
 
       // かく ごと の かたち・ばしょ・ながさ が おてほん と あって いるか
-      // (かきじゅん を みない レベル では、おてほん の かく に あてはめて から くらべる)
-      const map = strokeOrderData && level.orderTolerance === null
-        ? matchStrokesToModel(paths, strokeOrderData) : paths.map((_, i) => i);
-      const ordered = map.map(i => paths[i]);
       const strokeBox = getGlyphBox(char);
       const glyphSize = Math.max(strokeBox.w, strokeBox.h);
 
@@ -1089,12 +1085,17 @@
         return { ok: false, reason: 'balance', kind: flat > 1 ? 'flat' : 'thin', coverRate, insideRate };
       }
 
-      const knotResult = judgeKnot(map.map(i => aligned[i]), char, glyphSize);
+      if (level.orderTolerance !== null) {
+        const swapped = findSwappedStroke(paths, char, glyphSize, level.stroke, tracing);
+        if (swapped >= 0) return { ok: false, reason: 'order', wrongIndex: swapped, coverRate, insideRate };
+      }
+
+      const knotResult = judgeKnot(aligned, char, glyphSize);
       if (!knotResult.ok) {
         return { ok: false, reason: 'stroke', kind: 'knot', wrongIndex: knotResult.index, coverRate, insideRate };
       }
 
-      const strokeResult = judgeStrokes(ordered, char, glyphSize, level.stroke, tracing);
+      const strokeResult = judgeStrokes(paths, char, glyphSize, level.stroke, tracing);
       if (!strokeResult.ok) {
         return { ok: false, reason: 'stroke', kind: strokeResult.kind, wrongIndex: strokeResult.index, coverRate, insideRate };
       }
@@ -1339,6 +1340,36 @@
         }
       });
       return worst ? { ok: false, ...worst } : { ok: true };
+    };
+
+    // かく を いれかえる と おてほん と あう とき は、かたち で なく かきじゅん の まちがい。
+    // さいしょ に ちがって いる かく の ばんごう を かえす (かきじゅん が あって いれば -1)
+    const DAKUTEN_ORDER_GAP = 0.02;
+    const findSwappedStroke = (paths, char, size, limit, tracing) => {
+      const n = paths.length;
+      const model = getStrokeModel(char);
+      if (!model || model.length !== n || n < 2 || n > 6) return -1;
+
+      // だくてん の 2かく は かたち が おなじ なので、ひだり → みぎ の じゅん か だけ を みる
+      const baseCount = baseStrokeCount(char, n);
+      if (n - baseCount === 2 &&
+          pathCenter(paths[n - 2]).x - pathCenter(paths[n - 1]).x > DAKUTEN_ORDER_GAP * size) return n - 2;
+
+      if (judgeStrokes(paths, char, size, limit, tracing).ok) return -1;
+      const { aligned } = alignPathsToGlyph(paths, char);
+      const strokes = aligned.map(p => resamplePath(p, STROKE_POINTS));
+      const gaps = strokes.map(pts => model.map(m => pathGap(pts, m.full)));
+      // perm[かいた じゅん] = おてほん の かく の ばんごう
+      let best = null, bestGap = Infinity;
+      getPermutations(n).forEach(perm => {
+        const gap = perm.reduce((sum, target, i) => sum + gaps[i][target], 0);
+        if (gap < bestGap) { bestGap = gap; best = perm; }
+      });
+      const wrong = best.findIndex((target, i) => target !== i);
+      if (wrong < 0) return -1;
+      const sorted = [];
+      best.forEach((target, i) => { sorted[target] = paths[i]; });
+      return judgeStrokes(sorted, char, size, limit, tracing).ok ? wrong : -1;
     };
 
     // だくおん の もじ の 「もと の もじ」 と 「だくてん の かくすう」
