@@ -1615,6 +1615,23 @@
       measureStrokes, judgeStrokes,
     };
 
+    // せってい を この たんまつ (ブラウザ) に おぼえて おく
+    // (ほぞん できない とき や、しらない あたい の とき は はじめ の せってい を つかう)
+    const SETTINGS_KEY = 'moji_note_settings';
+    const loadSettings = () => {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch (e) { /* つかえない とき は むし */ }
+      saved = saved || {};
+      return {
+        penSize: PEN_SIZES.some(p => p.size === saved.penSize) ? saved.penSize : DEFAULT_PEN_SIZE,
+        difficultyKey: Object.keys(DIFFICULTY_LEVELS).includes(saved.difficultyKey) ? saved.difficultyKey : 'normal',
+        useDakuon: saved.useDakuon === true,
+      };
+    };
+    const saveSettings = (settings) => {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* つかえない とき は むし */ }
+    };
+
     const App = () => {
       const [isFontLoaded, setIsFontLoaded] = useState(false);
       useEffect(() => {
@@ -1643,9 +1660,13 @@
       const [errorMessage, setErrorMessage] = useState('');
       const [hasMistaked, setHasMistaked] = useState(false);
       
-      const [penSize, setPenSize] = useState(DEFAULT_PEN_SIZE);
-      const [difficultyKey, setDifficultyKey] = useState('normal');
-      const [useDakuon, setUseDakuon] = useState(false);
+      const [initialSettings] = useState(loadSettings);
+      const [penSize, setPenSize] = useState(initialSettings.penSize);
+      const [difficultyKey, setDifficultyKey] = useState(initialSettings.difficultyKey);
+      const [useDakuon, setUseDakuon] = useState(initialSettings.useDakuon);
+      useEffect(() => {
+        saveSettings({ penSize, difficultyKey, useDakuon });
+      }, [penSize, difficultyKey, useDakuon]);
       const [isSettingsOpen, setIsSettingsOpen] = useState(false);
       
       // えらんだ もじ (えらんだ じゅん)
