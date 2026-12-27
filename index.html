@@ -125,6 +125,8 @@
     };
 
     const CANVAS_SIZE = 400;
+    const PEN_SIZES = [{ size: 12, label: 'ほそい' }, { size: 18, label: 'ふつう' }, { size: 28, label: 'ふとい' }];
+    const DEFAULT_PEN_SIZE = 18;
     const KANA_FONT = '340px "UD Digi Kyokasho N-B", "UD デジタル 教科書体 N-B", "Klee One", serif';
 
     // ---------------------------------------------------------------
@@ -929,15 +931,11 @@
       Object.keys(strokeModelCache).forEach(k => delete strokeModelCache[k]);
     };
 
-    const renderUserPaths = (paths, lineWidth) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = CANVAS_SIZE;
-      canvas.height = CANVAS_SIZE;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const strokePaths = (ctx, paths, lineWidth, color) => {
       ctx.lineWidth = lineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#000000';
+      ctx.strokeStyle = color;
       paths.forEach(path => {
         if (path.length === 0) return;
         ctx.beginPath();
@@ -951,6 +949,14 @@
         }
         ctx.stroke();
       });
+    };
+
+    const renderUserPaths = (paths, lineWidth) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = CANVAS_SIZE;
+      canvas.height = CANVAS_SIZE;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      strokePaths(ctx, paths, lineWidth, '#000000');
       return ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
     };
 
@@ -1637,7 +1643,7 @@
       const [errorMessage, setErrorMessage] = useState('');
       const [hasMistaked, setHasMistaked] = useState(false);
       
-      const [penSize, setPenSize] = useState(25);
+      const [penSize, setPenSize] = useState(DEFAULT_PEN_SIZE);
       const [difficultyKey, setDifficultyKey] = useState('normal');
       const [useDakuon, setUseDakuon] = useState(false);
       const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1745,6 +1751,18 @@
         }
         return stopStrokeAnimation;
       }, [gameState, currentIndex, currentStep, questions, isFontLoaded]);
+
+      // れんしゅう の とちゅう で ペン の ふとさ を かえたら、かいた せん も おなじ ふとさ に する
+      useEffect(() => {
+        if (gameState !== 'PRACTICE') return;
+        targetChars.forEach((char, idx) => {
+          const canvas = drawCanvasRefs.current[idx];
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          strokePaths(ctx, pathsRef.current[idx] || [], penSize, '#3D405B');
+        });
+      }, [penSize]);
 
       const stopStrokeAnimation = () => {
         if (animFrameRef.current === null) return;
@@ -2024,8 +2042,9 @@
             <div className="absolute inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
               <div className="bg-paper p-6 sm:p-8 rounded-2xl shadow-2xl w-full max-w-md relative animate-pop-in border border-white max-h-[90vh] overflow-y-auto">
                 <h2 className="font-rounded text-2xl sm:text-3xl font-bold mb-6 text-center text-bluegrey border-b-2 border-sage pb-2">せってい</h2>
-                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">もんだいの しゅるい</p><button onClick={() => setUseDakuon(!useDakuon)} className={`w-full py-4 px-4 rounded-xl border-2 font-rounded font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 ${useDakuon ? 'bg-sage border-sage text-white shadow-inner' : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'}`}><span>だくおん・はんだくおん</span><span className="text-sm font-normal opacity-90">(が・ぱ など 点々や丸がつく文字)</span><span className="mt-1 text-base">{useDakuon ? 'ON (でる)' : 'OFF (でない)'}</span></button></div>
-                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">ペンの ふとさ</p><div className="flex justify-center gap-4 sm:gap-6">{[{ size: 15, label: 'ほそい' }, { size: 25, label: 'ふつう' }, { size: 35, label: 'ふとい' }].map(p => (<button key={p.size} onClick={() => setPenSize(p.size)} className={`w-20 h-20 rounded-full flex flex-col items-center justify-center border-2 transition-all ${penSize === p.size ? 'bg-sage border-sage text-white shadow-inner scale-110' : 'bg-white border-gray-300 text-gray-400 hover:bg-gray-50'}`}><div className="bg-current rounded-full mb-1" style={{ width: p.size/3, height: p.size/3 }}></div><span className="font-rounded text-xs">{p.label}</span></button>))}</div></div>
+                {/* もんだい は はじめる とき に きまる ので、れんしゅう ちゅう は ださない */}
+                {gameState !== 'PRACTICE' && <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">もんだいの しゅるい</p><button onClick={() => setUseDakuon(!useDakuon)} className={`w-full py-4 px-4 rounded-xl border-2 font-rounded font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 ${useDakuon ? 'bg-sage border-sage text-white shadow-inner' : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'}`}><span>だくおん・はんだくおん</span><span className="text-sm font-normal opacity-90">(が・ぱ など 点々や丸がつく文字)</span><span className="mt-1 text-base">{useDakuon ? 'ON (でる)' : 'OFF (でない)'}</span></button></div>}
+                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">ペンの ふとさ</p><div className="flex justify-center gap-4 sm:gap-6">{PEN_SIZES.map(p => (<button key={p.size} onClick={() => setPenSize(p.size)} className={`w-20 h-20 rounded-full flex flex-col items-center justify-center border-2 transition-all ${penSize === p.size ? 'bg-sage border-sage text-white shadow-inner scale-110' : 'bg-white border-gray-300 text-gray-400 hover:bg-gray-50'}`}><div className="bg-current rounded-full mb-1" style={{ width: p.size/3, height: p.size/3 }}></div><span className="font-rounded text-xs">{p.label}</span></button>))}</div></div>
                 <div className="mb-8">
                   <p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">はんていの レベル</p>
                   <div className="flex justify-center gap-2 sm:gap-3">
@@ -2103,7 +2122,10 @@
               <div className="w-full max-w-7xl mx-auto flex-1 flex flex-col items-center bg-paper rounded-sm shadow-xl text-gray-900 p-2 sm:p-4 overflow-hidden relative animate-open-note border border-white">
                 <div className="w-full flex justify-between items-center font-rounded text-base sm:text-xl text-bluegrey/70 mb-1 px-2 shrink-0">
                   <button onClick={() => setGameState(playMode === 'pick' ? 'PICK' : 'MODE_SELECT')} className="underline hover:text-bluegrey" disabled={feedback !== null}>←やめる</button>
-                  <div className="flex gap-4 font-bold"><span>{currentIndex + 1} / {questions.length}</span><span>スコア: {score}</span></div>
+                  <div className="flex items-center gap-3 sm:gap-4 font-bold">
+                    <span>{currentIndex + 1} / {questions.length}</span><span>スコア: {score}</span>
+                    <button onClick={() => setIsSettingsOpen(true)} disabled={feedback !== null} aria-label="せってい" className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center text-xl sm:text-2xl active:translate-y-0.5">⚙️</button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-center gap-2 sm:gap-3 mb-1 shrink-0">
                   <div className={`font-rounded font-bold text-lg sm:text-2xl px-4 sm:px-6 py-1 whitespace-nowrap rounded-full shrink-0 ${currentStep === 'trace' ? 'bg-sage/20 text-sage' : currentStep === 'blind' ? 'bg-bluegrey/10 text-bluegrey' : 'bg-terracotta/20 text-terracotta'}`}>
