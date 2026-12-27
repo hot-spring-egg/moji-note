@@ -125,6 +125,8 @@
     };
 
     const CANVAS_SIZE = 400;
+    const PEN_SIZES = [{ size: 12, label: 'ほそい' }, { size: 18, label: 'ふつう' }, { size: 28, label: 'ふとい' }];
+    const DEFAULT_PEN_SIZE = 18;
     const KANA_FONT = '340px "UD Digi Kyokasho N-B", "UD デジタル 教科書体 N-B", "Klee One", serif';
 
     // ---------------------------------------------------------------
@@ -142,31 +144,40 @@
     //   penetrate : つきぬけ の はんてい (もじ の おおきさ を 1 と した わりあい)
     //            depth = つきぬけた さき が これ だけ のびて いれば 「つきぬけた」
     //            tail  = 「の」 など で、こうさ した さき が でて いい ながさ
+    //   stroke : 1かく ずつ おてほん の せん と くらべる はんてい
+    //            shape = かたち の ずれ / place = ほか の かく と くらべた ばしょ の ずれ
+    //                    (もじ の おおきさ を 1 と した わりあい)
+    //   balance: たてよこ の バランス が おてほん の なんばい まで くずれて いいか
+    //   (stroke の) short, long = おてほん の なんばい まで みじかく・ながく て いい か
+    //            rough = せん の ガタガタ
     // ---------------------------------------------------------------
     const DIFFICULTY_LEVELS = {
       easy: {
         label: 'かんたん',
-        desc: 'かたち と\nむき を みるよ',
-        hint: 'かくすう・だいたい の かたち・かく ばしょ と むき・つきぬけ を みます。はじめて の ひと むけ。',
-        cover: 0.50, inside: 0.40, cheat: 4.0, orderTolerance: null,
+        desc: 'かたち は\nやさしく みるよ',
+        hint: 'かきじゅん は みます。かたち・ばしょ・ながさ は すこし やさしく みます。はじめて の ひと むけ。',
+        cover: 0.50, inside: 0.40, cheat: 4.0, orderTolerance: 0.30,
         pos: 0.28, direction: 'axis',
         penetrate: { depth: 0.035, tail: 0.20 },
+        stroke: { shape: 0.070, place: 0.135, short: 0.55, long: 1.60, rough: 0.017 }, balance: 1.65,
       },
       normal: {
         label: 'ふつう',
-        desc: 'かきじゅん も\nみるよ',
-        hint: 'かたち・かく ばしょ・かく むき・つきぬけ に くわえて、かきじゅん も やさしく みます。',
+        desc: 'ていねい に\nかけたら ◯',
+        hint: '1かく ずつ の かたち・ばしょ・ながさ と、かきじゅん を みます。ていねい に かけたら ◯ です。',
         cover: 0.62, inside: 0.52, cheat: 3.5, orderTolerance: 0.30,
         pos: 0.23, direction: 'all',
         penetrate: { depth: 0.045, tail: 0.16 },
+        stroke: { shape: 0.060, place: 0.120, short: 0.65, long: 1.35, rough: 0.013 }, balance: 1.50,
       },
       hard: {
         label: 'むずかしい',
-        desc: 'かきじゅん を\nしっかり みるよ',
+        desc: 'おてほん と\nそっくり に',
         hint: 'かたち も かく ばしょ も つきぬけ も かきじゅん も しっかり みます。じしん が ついたら ちょうせん！',
         cover: 0.70, inside: 0.62, cheat: 3.0, orderTolerance: 0.16,
         pos: 0.19, direction: 'all',
         penetrate: { depth: 0.055, tail: 0.13 },
+        stroke: { shape: 0.046, place: 0.090, short: 0.72, long: 1.25, rough: 0.011 }, balance: 1.35,
       },
     };
 
@@ -611,6 +622,18 @@
       return { ok: false, wrongIndex };
     };
 
+    // 1かく ずつ の はんてい で まちがえた とき の いいかた
+    const STROKE_MESSAGES = {
+      shape: (n) => `おしい！ かたち を よく みよう\n(${n} かくめ の まがりかた・かたむき)`,
+      place: (n, tracing) => tracing
+        ? `せん から はみだして いるよ\n(${n} かくめ を ていねい に なぞろう)`
+        : `おしい！ かく ばしょ を よく みよう\n(${n} かくめ の ばしょ)`,
+      knot: (n) => `わ を ちゃんと むすぼう\n(${n} かくめ の くるん の ところ)`,
+      short: (n) => `${n} かくめ が みじかい よ\n(さいご まで しっかり かこう)`,
+      long: (n) => `${n} かくめ が ながすぎる よ\n(おわる ところ を よく みよう)`,
+      rough: (n) => `せん が ガタガタ だよ\n(${n} かくめ を ゆっくり ていねい に かこう)`,
+    };
+
     // 「もっと ひだりうえ に かこう」 の よう な、ばしょ の なおしかた
     const positionHint = (offsetX, offsetY) => {
       const dir = [];
@@ -905,17 +928,14 @@
       Object.keys(glyphBoxCache).forEach(k => delete glyphBoxCache[k]);
       Object.keys(targetDataCache).forEach(k => delete targetDataCache[k]);
       Object.keys(strokeAnimationCache).forEach(k => delete strokeAnimationCache[k]);
+      Object.keys(strokeModelCache).forEach(k => delete strokeModelCache[k]);
     };
 
-    const renderUserPaths = (paths, lineWidth) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = CANVAS_SIZE;
-      canvas.height = CANVAS_SIZE;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const strokePaths = (ctx, paths, lineWidth, color) => {
       ctx.lineWidth = lineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#000000';
+      ctx.strokeStyle = color;
       paths.forEach(path => {
         if (path.length === 0) return;
         ctx.beginPath();
@@ -929,6 +949,14 @@
         }
         ctx.stroke();
       });
+    };
+
+    const renderUserPaths = (paths, lineWidth) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = CANVAS_SIZE;
+      canvas.height = CANVAS_SIZE;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      strokePaths(ctx, paths, lineWidth, '#000000');
       return ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
     };
 
@@ -971,9 +999,12 @@
     //   4. かたち (おてほん の せん の ちかく を とおって いるか / はみだし)
     //   5. かく むき (ひだり→みぎ、うえ→した を ぎゃく に かいて いない か)
     //   6. かきじゅん (レベル に よる)
+    //   7. たてよこ の バランス と、むすび (わ) が あるか
+    //   8. 1かく ずつ の かたち・ばしょ・ながさ
+    //      (なぞる とき = tracing は、おてほん の うえ に かけて いるか も みる)
     // ※ 3 と 5 は 「じけい が よくて も ✕」 に する ため、かたち と は べつ に みる
     // ---------------------------------------------------------------
-    const judgeCharacter = (paths, char, charType, penSize, level) => {
+    const judgeCharacter = (paths, char, charType, penSize, level, { tracing = false } = {}) => {
       const targetStrokeCount = charType === 'hiragana' ? HIRAGANA_STROKES[char] : KATAKANA_STROKES[char];
 
       let totalPoints = 0;
@@ -1051,7 +1082,300 @@
         }
       }
 
+      // かく ごと の かたち・ばしょ・ながさ が おてほん と あって いるか
+      const strokeBox = getGlyphBox(char);
+      const glyphSize = Math.max(strokeBox.w, strokeBox.h);
+
+      const flat = flatness(paths, char);
+      if (Math.max(flat, 1 / flat) > level.balance) {
+        return { ok: false, reason: 'balance', kind: flat > 1 ? 'flat' : 'thin', coverRate, insideRate };
+      }
+
+      if (level.orderTolerance !== null) {
+        const swapped = findSwappedStroke(paths, char, glyphSize, level.stroke, tracing);
+        if (swapped >= 0) return { ok: false, reason: 'order', wrongIndex: swapped, coverRate, insideRate };
+      }
+
+      const knotResult = judgeKnot(aligned, char, glyphSize);
+      if (!knotResult.ok) {
+        return { ok: false, reason: 'stroke', kind: 'knot', wrongIndex: knotResult.index, coverRate, insideRate };
+      }
+
+      const strokeResult = judgeStrokes(paths, char, glyphSize, level.stroke, tracing);
+      if (!strokeResult.ok) {
+        return { ok: false, reason: 'stroke', kind: strokeResult.kind, wrongIndex: strokeResult.index, coverRate, insideRate };
+      }
+
       return { ok: true, coverRate, insideRate };
+    };
+
+    // ---------------------------------------------------------------
+    // 1かく ずつ の はんてい
+    //   おてほん の せん (うんぴつ データ) と、かいた せん を かく ごと に くらべる。
+    //   もじ ぜんたい の かさなり だけ では、まがり を はぶいた 字 や
+    //   かく の ばしょ が ばらばら の 字 も ◯ に なって しまう ため
+    // ※ ながさ は すべて もじ の おおきさ を 1 と した わりあい
+    // ---------------------------------------------------------------
+    const STROKE_POINTS = 40;
+
+    // せん を おなじ かんかく の てん に わけなおす
+    const resamplePath = (path, count) => {
+      const acc = pathLengths(path);
+      const total = acc[acc.length - 1];
+      if (path.length < 2 || total < 1e-6) return Array.from({ length: count }, () => ({ ...path[0] }));
+      const out = [];
+      let seg = 0;
+      for (let k = 0; k < count; k++) {
+        const at = (total * k) / (count - 1);
+        while (seg < path.length - 2 && acc[seg + 1] < at) seg++;
+        const t = Math.min(1, (at - acc[seg]) / Math.max(acc[seg + 1] - acc[seg], 1e-6));
+        out.push({
+          x: path[seg].x + (path[seg + 1].x - path[seg].x) * t,
+          y: path[seg].y + (path[seg + 1].y - path[seg].y) * t,
+        });
+      }
+      return out;
+    };
+
+    // せん を まわり の てん と へいきん して なめらか に する
+    const smoothPath = (path, reach) => {
+      const acc = pathLengths(path);
+      const pts = resamplePath(path, Math.max(2, Math.ceil(acc[acc.length - 1] / PEN_SAMPLE_GAP)));
+      return pts.map((p, i) => {
+        const r = Math.min(reach, i, pts.length - 1 - i);
+        return { from: p, ...pathCenter(pts.slice(i - r, i + r + 1)) };
+      });
+    };
+
+    // ゆび や ペン の こまかい ふるえ だけ を ならす (おおきな ガタガタ は のこる)
+    const steadyPath = (path) => smoothPath(path, 4);
+
+    // せん の ガタガタ (なめらか に した せん から の へいきん の ずれ)
+    const roughness = (path) => {
+      const pts = smoothPath(path, 10);
+      return pts.reduce((sum, p) => sum + Math.hypot(p.x - p.from.x, p.y - p.from.y), 0) / pts.length;
+    };
+
+    const pathCenter = (pts) => ({
+      x: pts.reduce((sum, p) => sum + p.x, 0) / pts.length,
+      y: pts.reduce((sum, p) => sum + p.y, 0) / pts.length,
+    });
+
+    // 2ほん の せん を はじめ から おわり まで たどって くらべた とき の へいきん の ずれ
+    // (かく はやさ や ながさ の すこし の ちがい は ゆるす = DTW)
+    const pathGap = (a, b, dx = 0, dy = 0) => {
+      const n = a.length, m = b.length;
+      let prev = null;
+      for (let i = 0; i < n; i++) {
+        const row = new Array(m);
+        for (let j = 0; j < m; j++) {
+          const d = Math.hypot(a[i].x + dx - b[j].x, a[i].y + dy - b[j].y);
+          let best = null;
+          if (i === 0 && j === 0) best = [0, 0];
+          if (j > 0) best = row[j - 1];
+          if (i > 0 && (!best || prev[j][0] < best[0])) best = prev[j];
+          if (i > 0 && j > 0 && prev[j - 1][0] <= best[0]) best = prev[j - 1];
+          row[j] = [best[0] + d, best[1] + 1];
+        }
+        prev = row;
+      }
+      return prev[m - 1][0] / prev[m - 1][1];
+    };
+
+    // はね・はらい の さき は、かいて いなくて も まちがい に しない (かく の ばんごう)
+    const OPTIONAL_HOOKS = {
+      'い': 0, 'か': 0, 'き': 2, 'け': 0, 'こ': 0, 'さ': 1, 'せ': 1, 'な': 2, 'に': 0, 'は': 0,
+      'ふ': 0, 'ほ': 0, 'や': 1, 'ら': 0, 'り': 0, 'オ': 1, 'カ': 0, 'ホ': 1,
+    };
+
+    // さいご の するどい かど から さき (はね) を とりのぞく
+    const cutHook = (pts) => {
+      const w = 4;
+      let cut = -1, sharp = 0.3;
+      for (let i = Math.floor(pts.length * 0.5); i < pts.length - 2; i++) {
+        const a = pts[i - w], b = pts[i], c = pts[Math.min(pts.length - 1, i + w)];
+        const cos = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) /
+          (Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y) + 1e-6);
+        if (cos < sharp) { sharp = cos; cut = i; }
+      }
+      return cut < 0 ? pts : resamplePath(pts.slice(0, cut + 1), pts.length);
+    };
+
+    const strokeModelCache = {};
+    const getStrokeModel = (char) => {
+      if (char in strokeModelCache) return strokeModelCache[char];
+      const paths = getStrokePaths(char);
+      if (!paths) return (strokeModelCache[char] = null);
+      const part = DAKUON_PARTS[char];
+      const hook = OPTIONAL_HOOKS[part ? part.base : (SMALL_KANA_BASE[char] || char)];
+      const model = paths.map((path, i) => {
+        const pts = resamplePath(path, STROKE_POINTS);
+        return { full: pts, shapes: i === hook ? [pts, cutHook(pts)] : [pts] };
+      });
+      return (strokeModelCache[char] = model);
+    };
+
+    // かいた もじ ぜんたい を、おてほん に いちばん かさなる ばしょ と おおきさ に そろえる
+    // (たてよこ の バランス と かたむき は なおさない)
+    // ※ だくてん は ばしょ が ひと に よって ちがう ので、もと の もじ だけ で そろえる
+    const fitStrokes = (strokes, model, baseCount) => {
+      const from = strokes.slice(0, baseCount).flat();
+      const to = model.slice(0, baseCount).map(m => m.full).flat();
+      const cf = pathCenter(from), ct = pathCenter(to);
+      let dot = 0, norm = 0;
+      from.forEach((p, i) => {
+        dot += (p.x - cf.x) * (to[i].x - ct.x) + (p.y - cf.y) * (to[i].y - ct.y);
+        norm += (p.x - cf.x) ** 2 + (p.y - cf.y) ** 2;
+      });
+      const scale = Math.min(2.2, Math.max(0.5, dot / Math.max(norm, 1e-6)));
+      return strokes.map(pts => pts.map(p => ({ x: ct.x + (p.x - cf.x) * scale, y: ct.y + (p.y - cf.y) * scale })));
+    };
+
+    // 1かく ごと の ずれ を はかる
+    //   shape  : ばしょ を そろえて くらべた とき の かたち の ずれ
+    //   place  : ほか の かく と くらべた ばしょ の ずれ
+    //   length : おてほん の なんばい の ながさ か
+    //   rough  : せん の ガタガタ
+    const baseStrokeCount = (char, count) => count - (DAKUON_PARTS[char] ? DAKUON_PARTS[char].marks : 0);
+
+    const measureStrokes = (paths, char, size, tracing) => {
+      const model = getStrokeModel(char);
+      if (!model || model.length !== paths.length) return null;
+      let strokes = paths.map(p => resamplePath(steadyPath(p), STROKE_POINTS));
+      if (!tracing) strokes = fitStrokes(strokes, model, baseStrokeCount(char, paths.length));
+      const lengthOf = (pts) => { const acc = pathLengths(pts); return acc[acc.length - 1]; };
+      return strokes.map((pts, i) => {
+        let best = null;
+        const c = pathCenter(pts);
+        model[i].shapes.forEach(target => {
+          const m = pathCenter(target);
+          const shape = pathGap(pts, target, m.x - c.x, m.y - c.y) / size;
+          if (best && best.shape <= shape) return;
+          best = { shape, place: Math.hypot(m.x - c.x, m.y - c.y) / size };
+        });
+        // ながさ は、はね が ある とき と ない とき の ちかい ほう と くらべる
+        const lengths = model[i].shapes.map(lengthOf);
+        const drawn = lengthOf(pts);
+        const target = lengths.reduce((a, b) => (Math.abs(b - drawn) < Math.abs(a - drawn) ? b : a));
+        // まがりかど の ぶん は おてほん に も ある ので ひく
+        const rough = Math.max(0, roughness(paths[i]) - roughness(model[i].full)) / size;
+        return { ...best, rough, length: drawn / Math.max(target, 1), modelLength: lengths[0] / size };
+      });
+    };
+
+    // 「す」「ぬ」「む」 など の むすび (ちいさな わ) が ある かく の ばんごう
+    const KNOT_STROKES = {
+      'お': 1, 'す': 1, 'な': 3, 'ぬ': 1, 'ね': 1, 'は': 2, 'ほ': 3, 'ま': 2, 'み': 0, 'む': 1, 'よ': 1, 'る': 0,
+    };
+    const getKnotIndex = (char) =>
+      KNOT_STROKES[DAKUON_PARTS[char] ? DAKUON_PARTS[char].base : (SMALL_KANA_BASE[char] || char)];
+    const KNOT_POINTS = 80;
+    const KNOT_GAP = 0.09;        // わ が この くらい あいて いて も 「とじた」 と みる
+    const KNOT_MIN_AREA = 0.008;  // これ より ちいさい わ は、せん の かさなり と みる
+    const KNOT_SHRINK = 0.25;     // おてほん の わ の なんばい の おおきさ まで ゆるすか
+
+    // せん の from〜to の あいだ に ある わ を すべて しらべる (area は size を 1 と した めんせき)
+    const findKnots = (pts, size, from, to) => {
+      const knots = [];
+      for (let i = Math.max(0, from); i <= Math.min(to, pts.length - 1); i++) {
+        let sum = 0;
+        for (let j = i + 1; j <= Math.min(to, pts.length - 1); j++) {
+          const a = pts[j - 1], b = pts[j], o = pts[i];
+          sum += (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y);
+          if (Math.hypot(b.x - o.x, b.y - o.y) > KNOT_GAP * size) continue;
+          const area = Math.abs(sum) / 2 / (size * size);
+          if (area >= KNOT_MIN_AREA) knots.push({ i, j, area });
+        }
+      }
+      return knots;
+    };
+
+    // むすび が ちゃんと わ に なって いるか
+    const judgeKnot = (paths, char, size) => {
+      const index = getKnotIndex(char);
+      const model = getStrokePaths(char);
+      if (index === undefined || !model || !paths[index]) return { ok: true };
+      const knots = findKnots(resamplePath(model[index], KNOT_POINTS), size, 0, KNOT_POINTS);
+      if (knots.length === 0) return { ok: true };
+      // おてほん の わ の なか で いちばん ちいさい もの が むすび
+      // (「ぬ」 の よう に おおきく まわる せん も ある ため)
+      const shortest = knots.reduce((a, b) => (b.j - b.i < a.j - a.i ? b : a));
+      const near = knots.filter(k => Math.abs(k.i - shortest.i) < 8 && Math.abs(k.j - shortest.j) < 8);
+      const knot = near.reduce((a, b) => (b.area > a.area ? b : a));
+      const drawn = findKnots(resamplePath(steadyPath(paths[index]), KNOT_POINTS), size, knot.i - 14, knot.j + 14);
+      return { ok: drawn.some(k => k.area >= knot.area * KNOT_SHRINK), index };
+    };
+
+    // たてよこ の バランス が おてほん の なんばい か (1 より おおきい = ひらたい)
+    // ※ 「し」「へ」「ー」 の よう に ほそながい もじ は、すこし の ちがい で
+    //    おおきく かわる ので みない (かく ごと の はんてい で みる)
+    const flatness = (paths, char) => {
+      const box = getGlyphBox(char);
+      if (box.w / box.h < 0.6 || box.w / box.h > 1.6) return 1;
+      const xs = paths.flat().map(p => p.x), ys = paths.flat().map(p => p.y);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      return (w / Math.max(h, 1)) / (box.w / box.h);
+    };
+
+    // ながさ の ちがい が これ だけ ない とき は みない (てん など みじかい かく の ため)
+    const LENGTH_MIN_DIFF = 0.12;
+
+    // いちばん きじゅん から はずれて いる かく を さがす
+    const judgeStrokes = (paths, char, size, limit, tracing) => {
+      const measured = measureStrokes(paths, char, size, tracing);
+      if (!measured) return { ok: true };
+      const baseCount = baseStrokeCount(char, measured.length);
+      const knotIndex = getKnotIndex(char);
+      let worst = null;
+      const check = (index, kind, over) => {
+        if (over > 1 && (!worst || over > worst.over)) worst = { index, kind, over };
+      };
+      measured.forEach((m, i) => {
+        // ながい かく ほど、すこし の ちがい が つみかさなる ので ひろめ に みる
+        const lengthEase = Math.min(1.25, Math.max(0.9, 0.75 + 0.25 * m.modelLength));
+        // むすび の おおきさ は ひと に よって ちがう (わ の ある・なし は judgeKnot で みる)
+        const knotEase = i === knotIndex ? 1.15 : 1;
+        check(i, 'shape', m.shape / (limit.shape * lengthEase * knotEase));
+        // だくてん の ばしょ は 字 の かたち (しょたい) に よって ちがう ので、ひろめ に みる
+        check(i, 'place', m.place / (limit.place * (i >= baseCount ? 2 : 1)));
+        check(i, 'rough', m.rough / limit.rough);
+        if (Math.abs(m.length - 1) * m.modelLength > LENGTH_MIN_DIFF) {
+          // 「ツ」「シ」 の てん の よう な みじかい かく は、みじかめ でも よい
+          check(i, 'short', limit.short * (m.modelLength < 0.45 ? 0.75 : 1) / Math.max(m.length, 0.01));
+          check(i, 'long', m.length / limit.long);
+        }
+      });
+      return worst ? { ok: false, ...worst } : { ok: true };
+    };
+
+    // かく を いれかえる と おてほん と あう とき は、かたち で なく かきじゅん の まちがい。
+    // さいしょ に ちがって いる かく の ばんごう を かえす (かきじゅん が あって いれば -1)
+    const DAKUTEN_ORDER_GAP = 0.02;
+    const findSwappedStroke = (paths, char, size, limit, tracing) => {
+      const n = paths.length;
+      const model = getStrokeModel(char);
+      if (!model || model.length !== n || n < 2 || n > 6) return -1;
+
+      // だくてん の 2かく は かたち が おなじ なので、ひだり → みぎ の じゅん か だけ を みる
+      const baseCount = baseStrokeCount(char, n);
+      if (n - baseCount === 2 &&
+          pathCenter(paths[n - 2]).x - pathCenter(paths[n - 1]).x > DAKUTEN_ORDER_GAP * size) return n - 2;
+
+      if (judgeStrokes(paths, char, size, limit, tracing).ok) return -1;
+      const { aligned } = alignPathsToGlyph(paths, char);
+      const strokes = aligned.map(p => resamplePath(p, STROKE_POINTS));
+      const gaps = strokes.map(pts => model.map(m => pathGap(pts, m.full)));
+      // perm[かいた じゅん] = おてほん の かく の ばんごう
+      let best = null, bestGap = Infinity;
+      getPermutations(n).forEach(perm => {
+        const gap = perm.reduce((sum, target, i) => sum + gaps[i][target], 0);
+        if (gap < bestGap) { bestGap = gap; best = perm; }
+      });
+      const wrong = best.findIndex((target, i) => target !== i);
+      if (wrong < 0) return -1;
+      const sorted = [];
+      best.forEach((target, i) => { sorted[target] = paths[i]; });
+      return judgeStrokes(sorted, char, size, limit, tracing).ok ? wrong : -1;
     };
 
     // だくおん の もじ の 「もと の もじ」 と 「だくてん の かくすう」
@@ -1288,6 +1612,24 @@
       judgePenetration, crossDepth, selfCrossReach, matchStrokesToModel,
       getStrokeOrder, drawStrokeNumbers, DIFFICULTY_LEVELS, HIRAGANA_STROKES, KATAKANA_STROKES, STROKE_ORDER,
       PENETRATION, STROKE_PATHS, DAKUON_MARK_PATHS, getStrokePaths, getStrokeAnimation, drawStrokeAnimation,
+      measureStrokes, judgeStrokes,
+    };
+
+    // せってい を この たんまつ (ブラウザ) に おぼえて おく
+    // (ほぞん できない とき や、しらない あたい の とき は はじめ の せってい を つかう)
+    const SETTINGS_KEY = 'moji_note_settings';
+    const loadSettings = () => {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch (e) { /* つかえない とき は むし */ }
+      saved = saved || {};
+      return {
+        penSize: PEN_SIZES.some(p => p.size === saved.penSize) ? saved.penSize : DEFAULT_PEN_SIZE,
+        difficultyKey: Object.keys(DIFFICULTY_LEVELS).includes(saved.difficultyKey) ? saved.difficultyKey : 'normal',
+        useDakuon: saved.useDakuon === true,
+      };
+    };
+    const saveSettings = (settings) => {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* つかえない とき は むし */ }
     };
 
     const App = () => {
@@ -1318,9 +1660,13 @@
       const [errorMessage, setErrorMessage] = useState('');
       const [hasMistaked, setHasMistaked] = useState(false);
       
-      const [penSize, setPenSize] = useState(25);
-      const [difficultyKey, setDifficultyKey] = useState('normal');
-      const [useDakuon, setUseDakuon] = useState(false);
+      const [initialSettings] = useState(loadSettings);
+      const [penSize, setPenSize] = useState(initialSettings.penSize);
+      const [difficultyKey, setDifficultyKey] = useState(initialSettings.difficultyKey);
+      const [useDakuon, setUseDakuon] = useState(initialSettings.useDakuon);
+      useEffect(() => {
+        saveSettings({ penSize, difficultyKey, useDakuon });
+      }, [penSize, difficultyKey, useDakuon]);
       const [isSettingsOpen, setIsSettingsOpen] = useState(false);
       
       // えらんだ もじ (えらんだ じゅん)
@@ -1426,6 +1772,18 @@
         }
         return stopStrokeAnimation;
       }, [gameState, currentIndex, currentStep, questions, isFontLoaded]);
+
+      // れんしゅう の とちゅう で ペン の ふとさ を かえたら、かいた せん も おなじ ふとさ に する
+      useEffect(() => {
+        if (gameState !== 'PRACTICE') return;
+        targetChars.forEach((char, idx) => {
+          const canvas = drawCanvasRefs.current[idx];
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          strokePaths(ctx, pathsRef.current[idx] || [], penSize, '#3D405B');
+        });
+      }, [penSize]);
 
       const stopStrokeAnimation = () => {
         if (animFrameRef.current === null) return;
@@ -1596,7 +1954,8 @@
         let firstErrorMsg = '';
 
         targetChars.forEach((char, idx) => {
-          const result = judgeCharacter(pathsRef.current[idx] || [], char, charType, penSize, level);
+          const result = judgeCharacter(pathsRef.current[idx] || [], char, charType, penSize, level,
+            { tracing: currentStep !== 'blind' });
           if (result.ok) return;
 
           allCorrect = false;
@@ -1616,6 +1975,10 @@
               firstErrorMsg = result.kind === 'tooMuch'
                 ? `${displayIdx}つきぬけ すぎ だよ！\n(さきっぽ を ながく ださないでね)`
                 : `${displayIdx}つきぬけて いないよ！\n(${result.strokeA + 1} かくめ は ${result.strokeB + 1} かくめ を つきぬけよう)`;
+            } else if (result.reason === 'stroke') {
+              firstErrorMsg = `${displayIdx}${STROKE_MESSAGES[result.kind](result.wrongIndex + 1, currentStep !== 'blind')}`;
+            } else if (result.reason === 'balance') {
+              firstErrorMsg = `${displayIdx}${result.kind === 'flat' ? 'ひらたく' : 'ほそながく'} なって いるよ\n(たて と よこ の ながさ を よく みよう)`;
             } else if (result.reason === 'position') {
               firstErrorMsg = `${displayIdx}かく ばしょ が ずれて いるよ！\n(${positionHint(result.offsetX, result.offsetY)})`;
             } else if (result.reason === 'small') {
@@ -1700,8 +2063,9 @@
             <div className="absolute inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
               <div className="bg-paper p-6 sm:p-8 rounded-2xl shadow-2xl w-full max-w-md relative animate-pop-in border border-white max-h-[90vh] overflow-y-auto">
                 <h2 className="font-rounded text-2xl sm:text-3xl font-bold mb-6 text-center text-bluegrey border-b-2 border-sage pb-2">せってい</h2>
-                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">もんだいの しゅるい</p><button onClick={() => setUseDakuon(!useDakuon)} className={`w-full py-4 px-4 rounded-xl border-2 font-rounded font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 ${useDakuon ? 'bg-sage border-sage text-white shadow-inner' : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'}`}><span>だくおん・はんだくおん</span><span className="text-sm font-normal opacity-90">(が・ぱ など 点々や丸がつく文字)</span><span className="mt-1 text-base">{useDakuon ? 'ON (でる)' : 'OFF (でない)'}</span></button></div>
-                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">ペンの ふとさ</p><div className="flex justify-center gap-4 sm:gap-6">{[{ size: 15, label: 'ほそい' }, { size: 25, label: 'ふつう' }, { size: 35, label: 'ふとい' }].map(p => (<button key={p.size} onClick={() => setPenSize(p.size)} className={`w-20 h-20 rounded-full flex flex-col items-center justify-center border-2 transition-all ${penSize === p.size ? 'bg-sage border-sage text-white shadow-inner scale-110' : 'bg-white border-gray-300 text-gray-400 hover:bg-gray-50'}`}><div className="bg-current rounded-full mb-1" style={{ width: p.size/3, height: p.size/3 }}></div><span className="font-rounded text-xs">{p.label}</span></button>))}</div></div>
+                {/* もんだい は はじめる とき に きまる ので、れんしゅう ちゅう は ださない */}
+                {gameState !== 'PRACTICE' && <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">もんだいの しゅるい</p><button onClick={() => setUseDakuon(!useDakuon)} className={`w-full py-4 px-4 rounded-xl border-2 font-rounded font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 ${useDakuon ? 'bg-sage border-sage text-white shadow-inner' : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'}`}><span>だくおん・はんだくおん</span><span className="text-sm font-normal opacity-90">(が・ぱ など 点々や丸がつく文字)</span><span className="mt-1 text-base">{useDakuon ? 'ON (でる)' : 'OFF (でない)'}</span></button></div>}
+                <div className="mb-8"><p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">ペンの ふとさ</p><div className="flex justify-center gap-4 sm:gap-6">{PEN_SIZES.map(p => (<button key={p.size} onClick={() => setPenSize(p.size)} className={`w-20 h-20 rounded-full flex flex-col items-center justify-center border-2 transition-all ${penSize === p.size ? 'bg-sage border-sage text-white shadow-inner scale-110' : 'bg-white border-gray-300 text-gray-400 hover:bg-gray-50'}`}><div className="bg-current rounded-full mb-1" style={{ width: p.size/3, height: p.size/3 }}></div><span className="font-rounded text-xs">{p.label}</span></button>))}</div></div>
                 <div className="mb-8">
                   <p className="font-rounded text-bluegrey/80 mb-3 text-lg sm:text-xl text-center">はんていの レベル</p>
                   <div className="flex justify-center gap-2 sm:gap-3">
@@ -1779,7 +2143,10 @@
               <div className="w-full max-w-7xl mx-auto flex-1 flex flex-col items-center bg-paper rounded-sm shadow-xl text-gray-900 p-2 sm:p-4 overflow-hidden relative animate-open-note border border-white">
                 <div className="w-full flex justify-between items-center font-rounded text-base sm:text-xl text-bluegrey/70 mb-1 px-2 shrink-0">
                   <button onClick={() => setGameState(playMode === 'pick' ? 'PICK' : 'MODE_SELECT')} className="underline hover:text-bluegrey" disabled={feedback !== null}>←やめる</button>
-                  <div className="flex gap-4 font-bold"><span>{currentIndex + 1} / {questions.length}</span><span>スコア: {score}</span></div>
+                  <div className="flex items-center gap-3 sm:gap-4 font-bold">
+                    <span>{currentIndex + 1} / {questions.length}</span><span>スコア: {score}</span>
+                    <button onClick={() => setIsSettingsOpen(true)} disabled={feedback !== null} aria-label="せってい" className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center text-xl sm:text-2xl active:translate-y-0.5">⚙️</button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-center gap-2 sm:gap-3 mb-1 shrink-0">
                   <div className={`font-rounded font-bold text-lg sm:text-2xl px-4 sm:px-6 py-1 whitespace-nowrap rounded-full shrink-0 ${currentStep === 'trace' ? 'bg-sage/20 text-sage' : currentStep === 'blind' ? 'bg-bluegrey/10 text-bluegrey' : 'bg-terracotta/20 text-terracotta'}`}>
